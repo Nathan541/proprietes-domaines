@@ -13,12 +13,13 @@ function nomSaisi(v) {
 }
 
 class ProprietesDomaines extends Plugin {
+  planifier(f, delai) {
+    clearTimeout(this.minuteurs.get(f.path));
+    this.minuteurs.set(f.path, setTimeout(() => { this.minuteurs.delete(f.path); this.traiter(f).catch((e) => console.error("[proprietes-domaines]", e)); }, delai));
+  }
   onload() {
     this.minuteurs = new Map();
-    this.registerEvent(this.app.metadataCache.on("changed", (f) => {
-      clearTimeout(this.minuteurs.get(f.path));
-      this.minuteurs.set(f.path, setTimeout(() => { this.minuteurs.delete(f.path); this.traiter(f).catch((e) => console.error("[proprietes-domaines]", e)); }, 1500));
-    }));
+    this.registerEvent(this.app.metadataCache.on("changed", (f) => this.planifier(f, 1500)));
     this.register(() => this.minuteurs.forEach((t) => clearTimeout(t)));
     this.addCommand({ id: "inserer-sommaire", name: "Insérer un sommaire automatique", editorCallback: (ed) => ed.replaceSelection("```sommaire\n```\n") });
     this.registerMarkdownCodeBlockProcessor("sommaire", (_s, el, ctx) => {
@@ -57,6 +58,15 @@ class ProprietesDomaines extends Plugin {
       }
     }
     if (!liens.size) return;
+    // Le panneau Propriétés ne se met pas à jour tant qu'un de ses champs a le curseur,
+    // et il réécrit ensuite l'ancienne valeur. On attend que le champ soit vide, puis on le quitte.
+    const actif = document.activeElement;
+    if (actif && actif !== document.body && actif.closest?.(".metadata-container")) {
+      const texte = "value" in actif ? actif.value : actif.textContent;
+      if ((texte ?? "").trim()) { this.planifier(file, 1000); return; }
+      actif.blur();
+      await new Promise((r) => setTimeout(r, 400));
+    }
     await this.app.fileManager.processFrontMatter(file, (f) => {
       for (const prop of Object.keys(DOSSIERS)) {
         const r = (v) => liens.get(prop + "\0" + v) ?? v;
