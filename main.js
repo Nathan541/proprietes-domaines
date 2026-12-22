@@ -20,6 +20,11 @@ class ProprietesDomaines extends Plugin {
   onload() {
     this.minuteurs = new Map();
     this.registerEvent(this.app.metadataCache.on("changed", (f) => this.planifier(f, 1500)));
+    // Propriétés gardées dans « Métadonnées des fichiers.json » (module « Index du coffre » 0.17.0 ou plus).
+    this.registerEvent(this.app.workspace.on("index-coffre:proprietes", (chemins, info) => {
+      const ouverte = this.app.workspace.getActiveFile();
+      if (ouverte && !info?.initial && (chemins ?? []).includes(ouverte.path)) this.planifier(ouverte, 1500);
+    }));
     this.register(() => this.minuteurs.forEach((t) => clearTimeout(t)));
     this.addCommand({ id: "inserer-sommaire", name: "Insérer un sommaire automatique", editorCallback: (ed) => ed.replaceSelection("```sommaire\n```\n") });
     this.registerMarkdownCodeBlockProcessor("sommaire", (_s, el, ctx) => {
@@ -29,6 +34,8 @@ class ProprietesDomaines extends Plugin {
       ctx.addChild(child);
     });
   }
+  // Accès aux propriétés du module « Index du coffre », ou null s'il est absent.
+  magasin() { return this.app.plugins.plugins["index-coffre"]?.api ?? null; }
   sommaire(el, path) {
     el.empty();
     const f = this.app.vault.getAbstractFileByPath(path);
@@ -45,10 +52,15 @@ class ProprietesDomaines extends Plugin {
   }
   async traiter(file) {
     // Uniquement la note ouverte, jamais un modèle, jamais pendant la saisie en mode source.
+    const magasin = this.magasin();
+    const dansJson = !!magasin?.dansJson(file.path);
+    if (magasin?.occupe) return;
+    // La saisie peut venir du panneau « Propriétés et rétroliens » : la note ouverte n'a alors pas le curseur.
     const vue = this.app.workspace.getActiveViewOfType(MarkdownView);
-    if (!(file instanceof TFile) || file.extension !== "md" || vue?.file?.path !== file.path) return;
-    if (/(^|\/)Modèles\//.test(file.path) || vue.getState()?.source === true) return;
-    const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    if (!(file instanceof TFile) || file.extension !== "md") return;
+    if (dansJson ? this.app.workspace.getActiveFile()?.path !== file.path : vue?.file?.path !== file.path) return;
+    if (/(^|\/)Modèles\//.test(file.path) || (!dansJson && vue.getState()?.source === true)) return;
+    const fm = magasin ? magasin.lire(file) : this.app.metadataCache.getFileCache(file)?.frontmatter;
     if (!fm) return;
     const liens = new Map();
     for (const [prop, sous] of Object.entries(DOSSIERS)) {
@@ -67,12 +79,13 @@ class ProprietesDomaines extends Plugin {
       actif.blur();
       await new Promise((r) => setTimeout(r, 400));
     }
-    await this.app.fileManager.processFrontMatter(file, (f) => {
+    const relier = (f) => {
       for (const prop of Object.keys(DOSSIERS)) {
         const r = (v) => liens.get(prop + "\0" + v) ?? v;
         if (Array.isArray(f[prop])) f[prop] = f[prop].map(r); else if (f[prop] != null) f[prop] = r(f[prop]);
       }
-    });
+    };
+    await (magasin ? magasin.modifier(file, relier) : this.app.fileManager.processFrontMatter(file, relier));
   }
   async lien(sous, nom) {
     const d = this.app.vault.getAbstractFileByPath(`${BASE}/${sous}`);
@@ -80,7 +93,8 @@ class ProprietesDomaines extends Plugin {
     const cle = (s) => s.normalize("NFC").toLowerCase();
     let f = d.children.find((c) => c instanceof TFile && c.extension === "md" && cle(c.basename) === cle(nom));
     if (!f) {
-      f = await this.app.vault.create(`${BASE}/${sous}/${nom}.md`, `---\ntype: ${sous.toLowerCase()}\n---\n`);
+      const chemin = `${BASE}/${sous}/${nom}.md`, magasin = this.magasin();
+      f = await (magasin ? magasin.creer(chemin, { type: sous.toLowerCase() }) : this.app.vault.create(chemin, `---\ntype: ${sous.toLowerCase()}\n---\n`));
       new Notice(`Page créée : ${sous} / ${nom}`);
     }
     return `[[${f.path.replace(/\.md$/, "")}|${f.basename}]]`;
