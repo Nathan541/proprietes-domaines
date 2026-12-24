@@ -1,5 +1,6 @@
 const { Plugin, TFile, TFolder, MarkdownRenderChild, MarkdownView, Notice } = require("obsidian");
-const BASE = "2 Domaines";
+// Dossier à la racine du coffre, sans le numéro placé devant son nom (« 2 Domaines », « 02 Domaines »).
+const BASE = "Domaines";
 const DOSSIERS = { format: "Format", sujet: "Sujet", "méthode": "Méthode", "aréa": "Aréa", casquette: "Casquette", personne: "Personne", personnes: "Personne" };
 
 // Nom à relier, ou null si la valeur est déjà un chemin, un lien résolu ou un nom interdit.
@@ -88,12 +89,13 @@ class ProprietesDomaines extends Plugin {
     await (magasin ? magasin.modifier(file, relier) : this.app.fileManager.processFrontMatter(file, relier));
   }
   async lien(sous, nom) {
-    const d = this.app.vault.getAbstractFileByPath(`${BASE}/${sous}`);
+    const base = this.app.vault.getRoot().children.find((c) => c instanceof TFolder && c.name.replace(/^\d+\s+/, "") === BASE);
+    const d = base && this.app.vault.getAbstractFileByPath(`${base.path}/${sous}`);
     if (!(d instanceof TFolder)) return null; // on ne crée jamais de dossier
     const cle = (s) => s.normalize("NFC").toLowerCase();
     let f = d.children.find((c) => c instanceof TFile && c.extension === "md" && cle(c.basename) === cle(nom));
     if (!f) {
-      const chemin = `${BASE}/${sous}/${nom}.md`, magasin = this.magasin();
+      const chemin = `${d.path}/${nom}.md`, magasin = this.magasin();
       f = await (magasin ? magasin.creer(chemin, { type: sous.toLowerCase() }) : this.app.vault.create(chemin, `---\ntype: ${sous.toLowerCase()}\n---\n`));
       new Notice(`Page créée : ${sous} / ${nom}`);
     }
